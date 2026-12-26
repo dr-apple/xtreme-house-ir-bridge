@@ -1,0 +1,8 @@
+{
+  "name": "xtreme house IR Bridge",
+  "version": "0.1.0",
+  "new_install_prompt_erase": false,
+  "builds": [
+    { "chipFamily": "ESP8266", "parts": [{ "path": "firmware/xhir.bin", "offset": 0 }] }
+  ]
+}
