@@ -7,7 +7,7 @@
 Eigene Firmware für einen Wemos D1 mini (ESP8266) mit IR-Empfänger und IR-Sendediode: Befehle von Fernbedienungen lernen, speichern und aus Home Assistant senden. Gespeicherte Tasten der echten Fernbedienung können umgekehrt Licht, Dimmer und Rollläden steuern.
 Weboberfläche, Update und Sicherung stammen aus [xtreme-house-core](https://github.com/dr-apple/xtreme-house-core) und sehen aus wie bei allen xtreme-house-Modulen.
 
-> **Stand 0.1.0.** Anlernen, Empfangen, Senden, Sicherung und die Anmeldung in Home Assistant sind am Gerät getestet. Rohsignale (z. B. Klimaanlagen) sind bisher nur am Rechner geprüft.
+> **Stand 0.1.1.** Anlernen, Empfangen, Senden, Sicherung und die Anmeldung in Home Assistant sind am Gerät getestet. Rohsignale (z. B. Klimaanlagen) sind bisher nur am Rechner geprüft.
 
 ## Funktionen
 
@@ -67,6 +67,8 @@ esptool --chip esp8266 write_flash 0x0 xhir.bin
 Spätere Updates laufen über die Weboberfläche oder in Home Assistant mit der Integration [xtreme house](https://github.com/dr-apple/xtreme-house-integration) ab 0.1.48. Gespeicherte Befehle bleiben dabei erhalten.
 
 **WLAN zurücksetzen:** Fünfmal kurz hintereinander den Strom aus- und einschalten (jeweils unter 10 s). Nur die WLAN-Daten werden gelöscht.
+
+**WLAN nicht wiedergefunden:** Findet das Modul 10 Minuten lang nicht ins WLAN zurück, startet es von selbst neu. Ist jemand mit dem Setup-Netz verbunden, wartet es (ab 0.1.1).
 
 **LED:** aus = alles in Ordnung, schnelles Blinken = kein WLAN, langsames Blinken = kein MQTT, dauerhaft an = wartet beim Anlernen, kurzes Aufblitzen = Signal empfangen oder gesendet.
 

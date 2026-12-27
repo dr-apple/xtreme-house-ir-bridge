@@ -7,7 +7,7 @@
 Custom firmware for a Wemos D1 mini (ESP8266) with an IR receiver and an IR LED: learn commands from remote controls, store them and send them from Home Assistant. The other way round, stored buttons of the real remote can control lights, dimmers and shutters.
 Web interface, update and backup come from [xtreme-house-core](https://github.com/dr-apple/xtreme-house-core) and look the same on all xtreme house modules.
 
-> **Status 0.1.0.** Learning, receiving, sending, backup and the registration in Home Assistant are tested on the device. Raw signals (e.g. air conditioners) have only been checked on a computer so far.
+> **Status 0.1.1.** Learning, receiving, sending, backup and the registration in Home Assistant are tested on the device. Raw signals (e.g. air conditioners) have only been checked on a computer so far.
 
 ## Features
 
@@ -67,6 +67,8 @@ esptool --chip esp8266 write_flash 0x0 xhir.bin
 Later updates run through the web interface or in Home Assistant with the [xtreme house](https://github.com/dr-apple/xtreme-house-integration) integration from 0.1.48. Stored commands are kept.
 
 **Reset Wi-Fi:** Switch the power off and on five times in a row (each under 10 s). Only the Wi-Fi data is deleted.
+
+**Wi-Fi not found again:** if the module has not found its way back to the Wi-Fi for 10 minutes, it restarts by itself. It waits while someone is connected to the setup network (from 0.1.1).
 
 **LED:** off = everything is fine, fast blinking = no Wi-Fi, slow blinking = no MQTT, permanently on = waiting while learning, short flash = signal received or sent.
 

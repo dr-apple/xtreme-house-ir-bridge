@@ -36,7 +36,7 @@
 #define MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.1.0"
+#define FW_VERSION "0.1.1"
 #define UPD_REPO "dr-apple/xtreme-house-ir-bridge"
 #define FW_USER_AGENT "xhir-firmware"
 #include <github_update.h>
@@ -44,6 +44,7 @@
 #include <device_ip.h>
 #include <device_button.h>
 #include <power_reset.h>
+#include <wifi_rescue.h>
 #include <wifi_scan.h>
 
 static const char *MODEL = "IR Bridge";
@@ -735,6 +736,7 @@ void loop() {
   }
   // Die Prüfung blockiert loop() einige Sekunden: nicht beim Anlernen oder kurz nach einem Signal
   if (learn == L_IDLE && !press.id && !importing() && (!lastRx.at || millis() - lastRx.at > 10000)) updateTick();
+  if (!restartPending && xhWifiRescue(net.ssid1[0] || net.ssid2[0], learn == L_IDLE && !press.id && !importing())) scheduleRestart();
   if (restartPending && !importing() && (int32_t)(millis() - restartAt) >= 0) {
     if (factoryPending) {
       while (store.cnt) removeCode(store.e[0].id);
