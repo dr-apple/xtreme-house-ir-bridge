@@ -7,7 +7,7 @@
 Eigene Firmware für einen Wemos D1 mini (ESP8266) mit IR-Empfänger und IR-Sendediode: Befehle von Fernbedienungen lernen, speichern und aus Home Assistant senden. Gespeicherte Tasten der echten Fernbedienung können umgekehrt Licht, Dimmer und Rollläden steuern.
 Weboberfläche, Update und Sicherung stammen aus [xtreme-house-core](https://github.com/dr-apple/xtreme-house-core) und sehen aus wie bei allen xtreme-house-Modulen.
 
-> **Stand 0.1.1.** Anlernen, Empfangen, Senden, Sicherung und die Anmeldung in Home Assistant sind am Gerät getestet. Rohsignale (z. B. Klimaanlagen) sind bisher nur am Rechner geprüft.
+> **Stand 0.1.2.** Anlernen, Empfangen, Senden, Zeitschaltuhr, Sicherung und die Anmeldung in Home Assistant sind am Gerät getestet. Rohsignale (z. B. Klimaanlagen) sind bisher nur am Rechner geprüft.
 
 ## Funktionen
 
@@ -17,6 +17,7 @@ Weboberfläche, Update und Sicherung stammen aus [xtreme-house-core](https://git
 - **Dauerempfang:** Gespeicherte Tasten der Fernbedienung melden sich bei Home Assistant, kurz und lang
 - Verbreitete Protokolle (NEC, Samsung, Sony, RC5, RC6, LG, JVC, Panasonic, Denon, Sharp) werden erkannt, alles andere wird als Rohsignal gespeichert
 - **Nach Geräten gruppiert:** Jedes Gerät hat seinen Raum und erscheint so auch in Home Assistant. Ab zwei Geräten sind sie aufklappbar
+- **Zeitschaltuhr:** bis zu 16 Schaltzeiten senden einen Befehl, auch ohne Home Assistant, siehe [Zeitschaltuhr](#zeitschaltuhr)
 - **WLAN-Suche** in den Netzwerk-Einstellungen
 - Weboberfläche auf Deutsch und Englisch, hell und dunkel, optional mit Passwort
 - Sicherung mit allen Befehlen, Zugangsdaten verschlüsselt
@@ -24,6 +25,8 @@ Weboberfläche, Update und Sicherung stammen aus [xtreme-house-core](https://git
 ## Bilder
 
 ![Befehle](docs/images/web-befehle.jpg)
+
+![Zeitplan](docs/images/web-zeitplan.jpg)
 
 ![WLAN-Suche](docs/images/web-wlan-suche.jpg)
 
@@ -86,6 +89,16 @@ Klimaanlagen schicken mit jedem Tastendruck alle Einstellungen auf einmal. Ein g
 
 **Senden klappt nicht?** Unter *Status → Sendediode prüfen* sendet die IR Bridge ein Testsignal und hört mit dem eigenen Empfänger mit. So zeigt sich, ob Diode und Transistor arbeiten.
 
+## Zeitschaltuhr
+
+Ab 0.1.2 gibt es den Reiter *Zeitplan* mit bis zu 16 Schaltzeiten. Jede hat eine Uhrzeit, Wochentage und einen angelernten Befehl. Einzelne Zeiten oder die ganze Zeitschaltuhr lassen sich pausieren.
+
+- Der Plan liegt im Gerät und läuft auch ohne Home Assistant, MQTT und WLAN. Sommer- und Winterzeit stellt es selbst um
+- Die Uhrzeit kommt aus dem Netz. Nach einem Stromausfall läuft der Plan erst weiter, wenn das Gerät sie einmal geholt hat. Verpasstes holt es nicht nach
+- Löschst du einen Befehl, verschwinden auch seine Schaltzeiten
+- IR hat keine Rückmeldung: Die Bridge weiß nicht, ob das Signal angekommen ist. Schaltet eine Taste abwechselnd an und aus, sind getrennte Befehle für An und Aus sicherer
+- In Home Assistant: Schalter *Zeitschaltuhr* und Sensor *Nächste Schaltung*. Bearbeiten lässt sich der Plan dort mit der [xtreme-house-Integration](https://github.com/dr-apple/xtreme-house-integration) ab 0.1.54: Gerät öffnen → *Besuchen*
+
 ## Home Assistant
 
 Die IR Bridge meldet sich über MQTT-Discovery an. Jedes angelernte Gerät, z. B. „Weihnachtsbaumkerzen“, erscheint als eigenes Gerät mit seinem Raum und ist mit der Bridge verbunden. Je Befehl gibt es:
@@ -110,7 +123,7 @@ Die Nummer eines Befehls bleibt beim Umbenennen gleich. Gelöschte Nummern werde
 
 ## Sicherung
 
-Die Sicherung enthält die Einstellungen und alle Befehle. Ein Import stellt genau diesen Stand her: Befehle, die nicht in der Datei stehen, werden gelöscht.
+Die Sicherung enthält die Einstellungen, alle Befehle und den Zeitplan. Ein Import stellt genau diesen Stand her: Befehle, die nicht in der Datei stehen, werden gelöscht. Eine Sicherung von vor 0.1.2 enthält keinen Zeitplan, er ist danach leer.
 
 ## HTTP-API
 
@@ -118,6 +131,7 @@ Die Sicherung enthält die Einstellungen und alle Befehle. Ein Import stellt gen
 |---|---|---|
 | `/api/state` | GET | Zustand, Anlernen, zuletzt empfangen |
 | `/api/codes` | GET | alle Befehle |
+| `/api/plan` | GET, POST | Zeitplan |
 | `/api/send?id=1` | POST | senden, optional `n=1…3` |
 | `/api/learn?a=start` | POST | `start`, `stop`, `test` |
 | `/api/code` | POST | speichern: `{"id":0,"d":"Gerät","room":"Raum","c":"Befehl","r":1,"got":true}` |

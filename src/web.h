@@ -390,7 +390,7 @@ static void applyExport(AsyncWebServerRequest *req) {
     head += String("true,\"kdf\":\"PBKDF2-HMAC-SHA256\",\"iter\":") + KDF_ITER + ",\"salt\":\"" + s + "\",\"iv\":\"" + iv + "\",\"data\":\"" + dt +
             "\",\"mac\":\"" + mc + "\"";
   }
-  sendParts(req, codeParts(head + ",\"codes\":", "}", true));
+  sendParts(req, codeParts(head + ",\"plan\":" + xhPlanJson(planNewPending ? planNew : plan) + ",\"codes\":", "}", true));
 }
 
 // Die Sicherungsdatei kann größer sein als der Arbeitsspeicher und wird deshalb im Flash abgelegt
@@ -398,6 +398,7 @@ static AsyncWebServerRequest *stageReq = nullptr;
 static uint32_t stageLen = 0;
 static bool stageOk = false;
 static uint8_t impSeen[MAX_ID / 8 + 1];
+static XhPlan impPlan;  // Zeitplan aus der Sicherung, gilt sobald alle Befehle eingelesen sind
 
 struct StageReader {
   uint32_t at, end;
@@ -458,8 +459,8 @@ static void applyImport(AsyncWebServerRequest *req) {
   if (busyChecking(req)) return;
   if (!mine || edit.on || syncDirty) return sendErr(req, 503, "busy");
   StaticJsonDocument<256> filter;
-  for (const char *k : {"format", "encrypted", "salt", "iv", "data", "mac", "pass", "config"}) filter[k] = true;
-  DynamicJsonDocument d(3072);
+  for (const char *k : {"format", "encrypted", "salt", "iv", "data", "mac", "pass", "config", "plan"}) filter[k] = true;
+  DynamicJsonDocument d(6144);
   StageReader r{0, stageLen};
   if (deserializeJson(d, r, DeserializationOption::Filter(filter)) || String(d["format"] | "") != EXPORT_FORMAT) return sendErr(req, 400, "format");
   DynamicJsonDocument pd(1536);
@@ -475,6 +476,11 @@ static void applyImport(AsyncWebServerRequest *req) {
     root = d["config"].as<JsonObjectConst>();
   }
   if (root.isNull()) return sendErr(req, 400, "data");
+  // Eine ältere Sicherung kennt noch keinen Zeitplan. Ihre Befehle können unter derselben Kennung etwas anderes senden,
+  // deshalb beginnt der Plan dann leer
+  memset(&impPlan, 0, sizeof(impPlan));
+  xhPlanCheck(impPlan, MAX_ID);
+  if (d.containsKey("plan") && !xhPlanParse(d["plan"].as<JsonObjectConst>(), impPlan, MAX_ID)) return sendErr(req, 400, "plan");
   applyConfigJson(root);
   bool restart = false;
   if (root.containsKey("net")) {
@@ -497,11 +503,14 @@ static void importTick() {
   do c = r.read();
   while (c == ',' || c == ' ' || c == '\n' || c == '\r' || c == '\t');
   if (c != '{') {
-    if (c == ']')
+    if (c == ']') {
       for (int i = store.cnt - 1; i >= 0; i--) {
         const uint16_t id = store.e[i].id;
         if (!((impSeen[id / 8] >> (id % 8)) & 1)) removeCode(id);
       }
+      planDrop(impPlan, [](const XhSlot &s) { return !planFits(s); });
+      setPlan(impPlan);
+    }
     else saveFailed = true;
     impAt = 0;
     syncDirty = true;
@@ -562,6 +571,51 @@ static void importTick() {
   }
 }
 
+// ---------------------------------------------------------------- Zeitschaltuhr
+// next = [Schaltzeit, Tage ab heute], wd = heutiger Wochentag (0 = Montag)
+static void sendPlan(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  if (busyChecking(req)) return;
+  const time_t now = time(nullptr);
+  String head = xhPlanJson(plan);
+  head.remove(head.length() - 1);
+  if (now > 1700000000) {
+    const int32_t lm = xhLocalMinute(now);
+    uint8_t days = 0;
+    const int i = xhPlanNext(plan, lm, days, planFits);
+    head += ",\"time\":" + String((uint32_t)now) + ",\"wd\":" + String(xhWeekday(lm));
+    if (i >= 0) head += ",\"next\":[" + String(i) + "," + String(days) + "]";
+  }
+  head += ",";
+  auto step = std::make_shared<int>(0);
+  auto id = std::make_shared<int>(-1);
+  sendParts(req, [head, step, id]() -> String {
+    if (*step == 0) {
+      *step = 1;
+      return head;
+    }
+    if (*step == 2) return String();
+    const String s = planInfoPart(*id);
+    if (s.length()) return s;
+    *step = 2;
+    return "}";
+  });
+}
+
+// Speichern und Melden übernimmt loop()
+static void applyPlan(AsyncWebServerRequest *req) {
+  const String body = takeBody(req);
+  AUTH_OR_RETURN(req);
+  if (busyChecking(req)) return;
+  if (importing()) return sendErr(req, 503, "busy");
+  DynamicJsonDocument d(4096);
+  XhPlan p = planNewPending ? planNew : plan;
+  if (deserializeJson(d, body) || !xhPlanParse(d.as<JsonObjectConst>(), p, MAX_ID) || !planOk(p)) return sendErr(req, 400, "plan");
+  planNew = p;
+  planNewPending = true;
+  sendOk(req);
+}
+
 // ---------------------------------------------------------------- Routen
 static long argInt(AsyncWebServerRequest *req, const char *name, long def) {
   return req->hasParam(name) ? req->getParam(name)->value().toInt() : def;
@@ -599,6 +653,8 @@ static void setupWeb() {
     scheduleRestart();
   });
   server.on("/api/codes", HTTP_GET, sendCodes);
+  server.on("/api/plan", HTTP_GET, sendPlan);
+  server.on("/api/plan", HTTP_POST, applyPlan, nullptr, bodyCollect);
   server.on("/api/wifi", HTTP_GET, [](AsyncWebServerRequest *req) {
     AUTH_OR_RETURN(req);
     if (busyChecking(req)) return;

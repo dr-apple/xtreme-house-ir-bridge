@@ -36,7 +36,7 @@
 #define MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.1.1"
+#define FW_VERSION "0.1.2"
 #define UPD_REPO "dr-apple/xtreme-house-ir-bridge"
 #define FW_USER_AGENT "xhir-firmware"
 #include <github_update.h>
@@ -44,6 +44,8 @@
 #include <device_ip.h>
 #include <device_button.h>
 #include <power_reset.h>
+#include <clock_keep.h>
+#include <week_plan.h>
 #include <wifi_rescue.h>
 #include <wifi_scan.h>
 
@@ -79,12 +81,17 @@ static const uint32_t NET_MAGIC = 0x4E455431;  // "NET1"
 static const int SET_OFF = 0, NET_OFF = 200, AUTH_OFF = 700, EEPROM_SIZE = 1024;
 static_assert(sizeof(Settings) <= 200, "Einstellungen zu groß");
 static_assert(sizeof(NetCfg) <= 500, "Netz-Einstellungen zu groß");
-static_assert(AUTH_OFF + sizeof(XhWebAuth) <= EEPROM_SIZE, "EEPROM zu klein");
+static const int PLAN_OFF = EEPROM_SIZE - sizeof(XhPlan);
+static_assert(AUTH_OFF + sizeof(XhWebAuth) <= PLAN_OFF, "EEPROM zu klein");
 
 static Settings cfg;
 static NetCfg net;
 static XhWebAuth auth;
 static bool cfgDirty = false;
+static XhPlan plan, planNew;
+static bool planNewPending = false, dirtyPlan = false;
+static XhPlanClock planClock;
+static const char TZ_LOCAL[] = "CET-1CEST,M3.5.0,M10.5.0/3";
 
 static void copyStr(char *dst, size_t n, const String &s) {
   memset(dst, 0, n);
@@ -145,6 +152,8 @@ static void loadAll() {
 #endif
   }
   if (!net.mqttPort) net.mqttPort = 1883;
+  EEPROM.get(PLAN_OFF, plan);
+  xhPlanCheck(plan, MAX_ID);
   EEPROM.get(AUTH_OFF, auth);
   if (auth.enabled != 1) auth.enabled = 0;  // frisches EEPROM ist 0xFF
 }
@@ -409,6 +418,122 @@ static void discCode(uint16_t id, const Code *c) {
   else mqtt.publish((topic + "/state").c_str(), "", true);
 }
 
+// ---------------------------------------------------------------- Zeitschaltuhr: Kanal = Kennung des Befehls
+static bool planFits(const XhSlot &s) { return s.act == XP_SEND && store.find(s.ch) >= 0; }
+static bool planOk(const XhPlan &p) {
+  for (uint8_t i = 0; i < p.n; i++)
+    if (!planFits(p.slot[i])) return false;
+  return true;
+}
+// Schaltzeiten ohne ihren Befehl entfernen. Sonst würden sie später ein anderes Signal senden, wenn die Kennung neu vergeben wird
+template <typename F>
+static bool planDrop(XhPlan &p, F weg) {
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < p.n; i++)
+    if (!weg(p.slot[i])) p.slot[n++] = p.slot[i];
+  if (n == p.n) return false;
+  memset(&p.slot[n], 0, sizeof(XhSlot) * (p.n - n));
+  p.n = n;
+  return true;
+}
+
+static void setPlan(const XhPlan &p) {
+  dirtyPlan = true;  // auch ohne Änderung melden, Home Assistant wartet auf die Bestätigung
+  if (!memcmp(&plan, &p, sizeof(plan))) return;
+  plan = p;
+  EEPROM.put(PLAN_OFF, plan);
+  EEPROM.commit();
+}
+
+static String planWhat(const XhSlot &s) {
+  Code c;
+  const int i = store.find(s.ch);
+  return i >= 0 && store.readHead(store.e[i].sector, c) ? String(c.dev) + " " + c.cmd : String("?");
+}
+
+// Was sich planen lässt: {"max":16,"ch":[{"c":1,"n":"Lampe An","a":["send"]}]}, wegen der Länge stückweise. "" = fertig
+static String planInfoPart(int &id) {
+  if (id > MAX_ID) return String();
+  if (id < 0) {
+    id = 0;
+    return "\"max\":" + String(XH_PLAN_MAX) + ",\"ch\":[";
+  }
+  for (uint8_t i = 0; i < store.cnt; i++) {
+    Code c;
+    if (store.e[i].id <= id || !store.readHead(store.e[i].sector, c)) continue;
+    String s = id ? "," : "";
+    id = c.id;
+    StaticJsonDocument<256> d;
+    d["c"] = c.id;
+    d["n"] = String(c.dev) + " " + c.cmd;
+    d.createNestedArray("a").add("send");
+    serializeJson(d, s);
+    return s;
+  }
+  id = MAX_ID + 1;
+  return "]";
+}
+
+static void publishPlanInfo() {
+  size_t len = 2;
+  int id = -1;
+  for (String s; (s = planInfoPart(id)).length();) len += s.length();
+  if (!mqtt.beginPublish((gBase + "/plan/info").c_str(), len, true)) return;
+  mqtt.print("{");
+  id = -1;
+  for (String s; (s = planInfoPart(id)).length();) mqtt.print(s);
+  mqtt.print("}");
+  mqtt.endPublish();
+}
+
+static void publishPlanDiscovery() {
+  const String dev = ",\"device\":{\"identifiers\":[\"" + gBase + "\"]}}";
+  pub("homeassistant/switch/" + gBase + "_plan/config",
+      "{\"name\":\"Zeitschaltuhr\",\"unique_id\":\"" + gBase + "_plan\",\"icon\":\"mdi:calendar-clock\",\"entity_category\":\"config\",\"command_topic\":\"" +
+          gBase + "/plan_on/set\",\"state_topic\":\"" + gBase + "/plan_on/state\"" + dev);
+  pub("homeassistant/sensor/" + gBase + "_plan_next/config",
+      "{\"name\":\"Nächste Schaltung\",\"unique_id\":\"" + gBase + "_plan_next\",\"icon\":\"mdi:clock-outline\",\"entity_category\":\"diagnostic\",\"state_topic\":\"" +
+          gBase + "/plan_next/state\"" + dev);
+}
+
+static void planFire(const XhSlot &s) {
+  static uint32_t sent = 0;
+  if (!planFits(s)) return;
+  if (sent && millis() - sent < 150) delay(150);  // mehrere zur gleichen Minute: Pause zwischen den Signalen
+  sendCode(s.ch, 0);
+  sent = millis();
+}
+
+static void planTick() {
+  static uint32_t at = 0, rev = 0;
+  static String shown;
+  if (planNewPending) {
+    planNewPending = false;
+    planDrop(planNew, [](const XhSlot &s) { return !planFits(s); });
+    setPlan(planNew);
+  }
+  if (rev != store.rev && !syncDirty) {  // Befehle hinzugekommen, umbenannt oder gelöscht
+    rev = store.rev;
+    dirtyPlan = true;
+  }
+  const bool dirty = dirtyPlan && mqtt.connected();
+  if (!dirty && millis() - at < 1000) return;
+  at = millis();
+  const time_t now = time(nullptr);
+  planClock.tick(plan, now, planFire);
+  if (!mqtt.connected()) return;
+  if (dirty) {
+    dirtyPlan = false;
+    publishPlanInfo();
+    pub(gBase + "/plan/state", xhPlanJson(plan));
+    pub(gBase + "/plan_on/state", plan.on ? "ON" : "OFF");
+  }
+  const String next = xhPlanNextText(plan, now, planFits, planWhat);
+  if (!dirty && next == shown) return;
+  shown = next;
+  pub(gBase + "/plan_next/state", next);
+}
+
 static void publishFwState() {
   const String latest = updLatest.length() ? updLatest : String(FW_VERSION);
   pub(gBase + "/fw/state", String("{\"installed_version\":\"") + FW_VERSION + "\",\"latest_version\":\"" + latest +
@@ -425,6 +550,8 @@ static void discoveryTick() {
             device() + "}");
     pub(xhIpDiscoveryTopic(gBase), xhIpDiscoveryPayload(gBase, devName(), MODEL, cfg.groom));
     pub(xhRebootDiscoveryTopic(gBase), xhRebootDiscoveryPayload(gBase, devName(), MODEL, cfg.groom, FW_VERSION));
+    publishPlanDiscovery();
+    dirtyPlan = true;
   } else if (pubStep - 2 < store.cnt) {
     Code c;
     if (store.readHead(store.e[pubStep - 2].sector, c)) discCode(c.id, &c);
@@ -542,6 +669,8 @@ static void removeCode(uint16_t id) {
   if (lastRx.id == id) lastRx.id = 0;
   if (learn == L_GOT && got.id == id) got.id = 0;
   setGone(id, true);
+  XhPlan p = plan;
+  if (planDrop(p, [id](const XhSlot &s) { return s.ch == id; })) setPlan(p);
 }
 
 static void runCmds() {
@@ -571,6 +700,20 @@ static void runCmds() {
 static void onMessage(char *topic, byte *payload, unsigned int len) {
   const String t(topic);
   if (t == xhRebootTopic(gBase)) return scheduleRestart();
+  if (t == gBase + "/plan/set") {
+    XhPlan p = plan;
+    DynamicJsonDocument d(3072);
+    if (!deserializeJson(d, (char *)payload, len) && xhPlanParse(d.as<JsonObjectConst>(), p, MAX_ID) && planOk(p)) setPlan(p);
+    else dirtyPlan = true;  // abgelehnt: den gültigen Stand noch einmal melden
+    return;
+  }
+  if (t == gBase + "/plan_on/set") {
+    const bool on = len == 2 && !memcmp(payload, "ON", 2);
+    if (!on && !(len == 3 && !memcmp(payload, "OFF", 3))) return;
+    XhPlan p = plan;
+    p.on = on;
+    return setPlan(p);
+  }
   if (!t.endsWith("/set") || !t.startsWith(gBase + "/ch")) return;
   const int id = t.substring(gBase.length() + 3, t.length() - 4).toInt();
   if (id < 1 || id > MAX_ID) return;
@@ -661,6 +804,7 @@ void setup() {
 
   EEPROM.begin(EEPROM_SIZE);
   loadAll();
+  xhClockRestore(TZ_LOCAL, planClock.last);  // läuft nach einem Neustart auch ohne WLAN weiter
   // Fünfmal kurz Strom aus und ein: WLAN vergessen, danach öffnet das Gerät sein Setup-Netz
   if (xhPowerReset(FS_PHYS_ADDR + 2 * XH_RESET_SECTOR)) {
     memset(net.ssid1, 0, sizeof(net.ssid1));
@@ -698,19 +842,23 @@ void setup() {
 }
 
 static void timeTick() {
+  xhClockKeep(planClock.last);
   static bool started = false;
   if (started || WiFi.status() != WL_CONNECTED) return;
   started = true;
   static String gw;  // configTime merkt sich nur den Zeiger
   gw = WiFi.gatewayIP().toString();
-  configTime("CET-1CEST,M3.5.0,M10.5.0/3", gw.c_str(), "pool.ntp.org");  // zuerst der Router
+  configTime(TZ_LOCAL, gw.c_str(), "pool.ntp.org");  // zuerst der Router
 }
 
 void loop() {
   irTick();
   runCmds();
   importTick();
-  if (!importing()) syncTick();
+  if (!importing()) {
+    syncTick();
+    planTick();
+  }
   if (cfgDirty) {
     cfgDirty = false;
     saveSettings();

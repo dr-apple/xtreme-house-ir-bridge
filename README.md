@@ -7,7 +7,7 @@
 Custom firmware for a Wemos D1 mini (ESP8266) with an IR receiver and an IR LED: learn commands from remote controls, store them and send them from Home Assistant. The other way round, stored buttons of the real remote can control lights, dimmers and shutters.
 Web interface, update and backup come from [xtreme-house-core](https://github.com/dr-apple/xtreme-house-core) and look the same on all xtreme house modules.
 
-> **Status 0.1.1.** Learning, receiving, sending, backup and the registration in Home Assistant are tested on the device. Raw signals (e.g. air conditioners) have only been checked on a computer so far.
+> **Status 0.1.2.** Learning, receiving, sending, timer, backup and the registration in Home Assistant are tested on the device. Raw signals (e.g. air conditioners) have only been checked on a computer so far.
 
 ## Features
 
@@ -17,6 +17,7 @@ Web interface, update and backup come from [xtreme-house-core](https://github.co
 - **Always listening:** stored buttons of the remote report to Home Assistant, short and long
 - Common protocols (NEC, Samsung, Sony, RC5, RC6, LG, JVC, Panasonic, Denon, Sharp) are recognised, everything else is stored as a raw signal
 - **Grouped by device:** every device has its room and appears that way in Home Assistant too. From two devices on they can be folded
+- **Timer:** up to 16 switching times send a command, even without Home Assistant, see [Timer](#timer)
 - **Wi-Fi search** in the network settings
 - Web interface in German and English, light and dark, optional password
 - Backup including all commands, credentials encrypted
@@ -24,6 +25,8 @@ Web interface, update and backup come from [xtreme-house-core](https://github.co
 ## Screenshots
 
 ![Commands](docs/images/web-befehle.jpg)
+
+![Schedule](docs/images/web-zeitplan.jpg)
 
 ![Wi-Fi search](docs/images/web-wlan-suche.jpg)
 
@@ -86,6 +89,16 @@ Air conditioners send all settings at once with every button press. A learned co
 
 **Sending does not work?** *Status → Check transmitter LED* sends a test signal and listens with its own receiver. This shows whether LED and transistor work.
 
+## Timer
+
+From 0.1.2 there is a *Schedule* tab with up to 16 switching times. Each one has a time, weekdays and a learned command. Single times or the whole timer can be paused.
+
+- The plan is stored in the device and runs without Home Assistant, MQTT and Wi-Fi. Daylight saving time is handled automatically
+- The time comes from the network. After a power cut the plan only continues once the device has fetched it. Missed times are not made up for
+- If you delete a command, its switching times are deleted too
+- IR has no feedback: the bridge does not know whether the device received the signal. If a button toggles on and off, separate commands for on and off are safer
+- In Home Assistant: switch *Zeitschaltuhr* and sensor *Nächste Schaltung*. The plan can be edited there with the [xtreme house integration](https://github.com/dr-apple/xtreme-house-integration) from 0.1.54: open the device → *Visit*
+
 ## Home Assistant
 
 The IR Bridge registers through MQTT discovery. Every learned device, e.g. “Christmas candles”, appears as its own device with its room and is connected to the bridge. Each command has:
@@ -110,7 +123,7 @@ The number of a command stays the same when renaming. Deleted numbers are only r
 
 ## Backup
 
-The backup contains the settings and all commands. An import restores exactly that state: commands that are not in the file are deleted.
+The backup contains the settings, all commands and the schedule. An import restores exactly that state: commands that are not in the file are deleted. A backup made before 0.1.2 has no schedule, so the schedule is empty afterwards.
 
 ## HTTP API
 
@@ -118,6 +131,7 @@ The backup contains the settings and all commands. An import restores exactly th
 |---|---|---|
 | `/api/state` | GET | state, learning, last received |
 | `/api/codes` | GET | all commands |
+| `/api/plan` | GET, POST | schedule |
 | `/api/send?id=1` | POST | send, optional `n=1…3` |
 | `/api/learn?a=start` | POST | `start`, `stop`, `test` |
 | `/api/code` | POST | save: `{"id":0,"d":"Device","room":"Room","c":"Command","r":1,"got":true}` |
