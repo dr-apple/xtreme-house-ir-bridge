@@ -37,7 +37,7 @@
 #define MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.1.3"
+#define FW_VERSION "0.2.0"
 #define UPD_REPO "dr-apple/xtreme-house-ir-bridge"
 #define FW_USER_AGENT "xhir-firmware"
 #include <github_update.h>
@@ -296,6 +296,49 @@ static bool sendCode(uint16_t id, uint8_t times) {
   return true;
 }
 
+// ---------------------------------------------------------------- IR-Proxy für Home Assistant (Plattform "infrared")
+// <gBase>/ir/send und <gBase>/ir/rx: Byte 0 = Trägerfrequenz in kHz (0 = 38), Byte 1 = 0, danach je Zeit 16 Bit in µs,
+// little endian, abwechselnd Puls und Pause, beginnend mit dem Puls
+static std::unique_ptr<uint16_t[]> proxyRaw;  // wartet auf das Senden in loop()
+static uint16_t proxyLen = 0;
+static uint8_t proxyKhz = 38;
+
+static void proxyReceive(const byte *p, unsigned int len) {
+  if (len < 4 || (len & 1) || len > 2 + 2 * MAX_RAW) return;
+  const uint16_t n = (len - 2) / 2;
+  proxyRaw.reset(new (std::nothrow) uint16_t[n]);
+  if (!proxyRaw) return;
+  memcpy(proxyRaw.get(), p + 2, 2 * n);
+  proxyLen = n;
+  proxyKhz = p[0] >= 30 && p[0] <= 60 ? p[0] : 38;
+}
+
+static void proxySendTick() {
+  if (!proxyRaw) return;
+  irrecv.pause();  // das eigene Signal nicht empfangen
+  irsend.sendRaw(proxyRaw.get(), proxyLen, proxyKhz);
+  delay(5);
+  irrecv.resume();
+  proxyRaw.reset();
+  ledFlash();
+}
+
+// Jedes empfangene Signal unverändert an Home Assistant, auch Wiederholungen
+static void proxyForward() {
+  if (!mqtt.connected() || rx.overflow || rx.rawlen < 2) return;
+  const uint16_t n = min((uint16_t)(rx.rawlen - 1), MAX_RAW);
+  const String t = gBase + "/ir/rx";
+  if (!mqtt.beginPublish(t.c_str(), 2 + 2 * n, false)) return;
+  mqtt.write((uint8_t)38);
+  mqtt.write((uint8_t)0);
+  for (uint16_t i = 0; i < n; i++) {
+    const uint16_t us = min((uint32_t)rx.rawbuf[i + 1] * kRawTick, (uint32_t)65535);
+    mqtt.write((uint8_t)(us & 0xFF));
+    mqtt.write((uint8_t)(us >> 8));
+  }
+  mqtt.endPublish();
+}
+
 static void onSignal() {
   if (rx.repeat) {  // NEC: Taste wird gehalten
     if (learn != L_WAIT) press.repeat(millis());
@@ -340,6 +383,7 @@ static void onSignal() {
 
 static void irTick() {
   if (irrecv.decode(&rx)) {
+    proxyForward();
     onSignal();
     irrecv.resume();
   }
@@ -701,6 +745,7 @@ static void runCmds() {
 static void onMessage(char *topic, byte *payload, unsigned int len) {
   const String t(topic);
   if (t == xhRebootTopic(gBase)) return scheduleRestart();
+  if (t == gBase + "/ir/send") return proxyReceive(payload, len);
   if (t == gBase + "/plan/set") {
     XhPlan p = plan;
     DynamicJsonDocument d(3072);
@@ -779,6 +824,8 @@ static void mqttTick() {
                     availTopic().c_str(), 0, true, "offline"))
     return;
   mqtt.subscribe((gBase + "/+/set").c_str());
+  mqtt.subscribe((gBase + "/ir/send").c_str());
+  pub(gBase + "/ir/proxy", "1");  // meldet der Integration: diese Bridge kann IR-Proxy
   pubStep = 1;
   goneDirty = true;
 }
@@ -832,7 +879,7 @@ void setup() {
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
   setupWifi();
   mqtt.setServer(net.mqttHost, net.mqttPort);
-  mqtt.setBufferSize(1100);
+  mqtt.setBufferSize(2 * MAX_RAW + 100);  // längstes Signal von Home Assistant
   mqtt.setSocketTimeout(4);
   mqtt.setCallback(onMessage);
   setupWeb();
@@ -851,6 +898,7 @@ static void timeTick() {
 void loop() {
   irTick();
   runCmds();
+  proxySendTick();
   importTick();
   if (!importing()) {
     syncTick();

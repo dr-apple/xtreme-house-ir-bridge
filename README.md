@@ -7,13 +7,14 @@
 Custom firmware for a Wemos D1 mini (ESP8266) with an IR receiver and an IR LED: learn commands from remote controls, store them and send them from Home Assistant. The other way round, stored buttons of the real remote can control lights, dimmers and shutters.
 Web interface, update and backup come from [xtreme-house-core](https://github.com/dr-apple/xtreme-house-core) and look the same on all xtreme house modules.
 
-> **Status 0.1.3.** Learning, receiving, sending, timer, backup and the registration in Home Assistant are tested on the device. Raw signals (e.g. air conditioners) have only been checked on a computer so far.
+> **Status 0.2.0.** Learning, receiving, sending, timer, backup and the registration in Home Assistant are tested on the device. Raw signals (e.g. air conditioners) have only been checked on a computer so far. For the IR proxy (from 0.2.0), receiving is tested on the device, sending from Home Assistant not yet with a target device.
 
 ## Features
 
 - **Up to 64 commands**, each with a device name and a command name, e.g. “Christmas candles” and “Power”
 - **Learn, test, rename, learn again and delete** in the web interface
 - **Send 1×, 2× or 3×**, set per command
+- **IR proxy for Home Assistant** (from 0.2.0): the bridge is also an IR transmitter and receiver of the `infrared` platform, which other integrations can use. Needs Home Assistant 2026.6 or later and the [xtreme house](https://github.com/dr-apple/xtreme-house-integration) integration 0.1.61 or later
 - **Always listening:** stored buttons of the remote report to Home Assistant, short and long
 - Common protocols (NEC, Samsung, Sony, RC5, RC6, LG, JVC, Panasonic, Denon, Sharp) are recognised, everything else is stored as a raw signal
 - **Grouped by device:** every device has its room and appears that way in Home Assistant too. From two devices on they can be folded

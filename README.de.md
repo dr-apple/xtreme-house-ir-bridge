@@ -7,10 +7,11 @@
 Eigene Firmware für einen Wemos D1 mini (ESP8266) mit IR-Empfänger und IR-Sendediode: Befehle von Fernbedienungen lernen, speichern und aus Home Assistant senden. Gespeicherte Tasten der echten Fernbedienung können umgekehrt Licht, Dimmer und Rollläden steuern.
 Weboberfläche, Update und Sicherung stammen aus [xtreme-house-core](https://github.com/dr-apple/xtreme-house-core) und sehen aus wie bei allen xtreme-house-Modulen.
 
-> **Stand 0.1.3.** Anlernen, Empfangen, Senden, Zeitschaltuhr, Sicherung und die Anmeldung in Home Assistant sind am Gerät getestet. Rohsignale (z. B. Klimaanlagen) sind bisher nur am Rechner geprüft.
+> **Stand 0.2.0.** Anlernen, Empfangen, Senden, Zeitschaltuhr, Sicherung und die Anmeldung in Home Assistant sind am Gerät getestet. Rohsignale (z. B. Klimaanlagen) sind bisher nur am Rechner geprüft. Beim IR-Proxy (ab 0.2.0) ist der Empfang am Gerät getestet, das Senden aus Home Assistant noch nicht mit einem Zielgerät.
 
 ## Funktionen
 
+- **IR-Proxy für Home Assistant** (ab 0.2.0): Die Bridge ist zusätzlich IR-Sender und IR-Empfänger der Plattform `infrared`, die andere Integrationen nutzen können. Nötig sind Home Assistant ab 2026.6 und die Integration [xtreme house](https://github.com/dr-apple/xtreme-house-integration) ab 0.1.61
 - **Bis zu 64 Befehle**, jeder mit Gerätename und Befehlsname, z. B. „Weihnachtsbaumkerzen“ und „Power“
 - **Anlernen, Testen, Umbenennen, Neu anlernen und Löschen** in der Weboberfläche
 - **1×, 2× oder 3× senden**, je Befehl einstellbar
