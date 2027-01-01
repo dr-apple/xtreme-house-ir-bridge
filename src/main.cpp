@@ -37,7 +37,7 @@
 #define MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.0"
+#define FW_VERSION "0.2.1"
 #define UPD_REPO "dr-apple/xtreme-house-ir-bridge"
 #define FW_USER_AGENT "xhir-firmware"
 #include <github_update.h>
